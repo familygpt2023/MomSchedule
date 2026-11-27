@@ -3,3 +3,4 @@ node_modules/
 *token*
 *.keys.json
 *.backup*
+data/

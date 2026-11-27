@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex, nofollow">
+<title>数独とくすりのきろく</title>
+<style>
+:root {
+  --paper: #F2F3EF; --panel: #FFFFFF; --ink: #1B1D22; --sub: #4B525C; --mute: #8A929C; --line: #D5D9D6;
+  --accent: #1F3A66; --accent-ink: #FFFFFF; --accent-soft: #E3E9F4;
+  --morning: #B8680F; --night: #3A4A9C; --bed: #7B3F9E;
+}
+[data-theme="night"] {
+  --paper: #0D1320; --panel: #161F31; --ink: #EEF2F8; --sub: #AAB6C8; --mute: #66748A; --line: #26334A;
+  --accent: #9DBBF5; --accent-ink: #0B1630; --accent-soft: #1C2A45;
+  --morning: #F0A850; --night: #9AA8F5; --bed: #D2A0F0;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 500 20px/1.5 "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
+  padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+}
+.app { max-width: 900px; margin: 0 auto; display: grid; gap: 16px; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.back { display: inline-flex; align-items: center; min-height: 52px; padding: 0 20px; border-radius: 14px; border: 2px solid var(--line); background: var(--panel); color: var(--ink); font-weight: 800; font-size: 20px; text-decoration: none; }
+.back:active { background: var(--accent-soft); }
+h1 { margin: 0; font-size: 30px; font-weight: 800; }
+h2 { margin: 0; font-size: 24px; font-weight: 800; }
+.lead { margin: 0; color: var(--sub); font-size: 18px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.tile { padding: 16px 10px; border-radius: 18px; background: var(--panel); border: 2px solid var(--line); text-align: center; }
+.tile b { display: block; font-size: clamp(30px, 6vw, 46px); line-height: 1.1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.tile span { font-size: 17px; color: var(--sub); }
+.card { padding: 20px; border-radius: 20px; background: var(--panel); border: 2px solid var(--line); display: grid; gap: 10px; min-width: 0; }
+.chart { width: 100%; height: auto; display: block; }
+.chart text { font-family: inherit; font-size: 13px; fill: var(--sub); }
+.scroll { overflow-x: auto; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 17px; color: var(--sub); }
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-right: 6px; vertical-align: -1px; }
+table { width: 100%; border-collapse: collapse; font-size: 19px; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+th { font-size: 15px; color: var(--sub); font-weight: 700; }
+.sync { margin: 0; font-size: 16px; color: var(--mute); text-align: center; }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="top">
+    <a class="back" id="back" href="/">← 予定表</a>
+    <h1>きろく</h1>
+  </header>
+  <div class="tiles" id="tiles"></div>
+  <section class="card">
+    <h2>数独の進み具合</h2>
+    <p class="lead">直近14日。棒は、その日どこまで解けたかです。</p>
+    <div class="scroll"><svg class="chart" id="chSudoku" viewBox="0 0 640 220" role="img" aria-label="数独の進み具合のグラフ"></svg></div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>完成</span><span><i style="background:var(--accent-soft);border:2px solid var(--accent)"></i>途中</span></div>
+  </section>
+  <section class="card">
+    <h2>むずかしさの変化</h2>
+    <p class="lead">できた次の日は少し上がり、できなかった次の日は下がります。</p>
+    <div class="scroll"><svg class="chart" id="chLevel" viewBox="0 0 640 200" role="img" aria-label="むずかしさの変化のグラフ"></svg></div>
+  </section>
+  <section class="card">
+    <h2>くすりを飲んだ日</h2>
+    <div class="scroll"><svg class="chart" id="chMeds" viewBox="0 0 640 170" role="img" aria-label="くすりの記録"></svg></div>
+    <div class="legend"><span><i style="background:var(--morning)"></i>朝</span><span><i style="background:var(--night)"></i>夜</span><span><i style="background:var(--bed)"></i>寝る前</span></div>
+  </section>
+  <section class="card">
+    <h2>日ごとのようす</h2>
+    <div class="scroll"><table id="logTable"></table></div>
+  </section>
+  <p class="sync" id="sync"></p>
+</main>
+
+<script src="/records.js"></script>
+<script>
+(function(){
+'use strict';
+var $=function(s){return document.querySelector(s);};
+var NS='http://www.w3.org/2000/svg';
+var hr=Mom.hour();document.documentElement.dataset.theme=(hr>=21||hr<6)?'night':'day';
+$('#back').href=Mom.link('/');
+var MEDS=[{k:'morning',tag:'朝'},{k:'night',tag:'夜'},{k:'bed',tag:'寝る前'}];
+var COLORS={morning:'var(--morning)',night:'var(--night)',bed:'var(--bed)'};
+function se(tag,attrs,text){var e=document.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e;}
+function lastDays(n){var t=Mom.today(),a=[];for(var i=n-1;i>=0;i--)a.push(Mom.addDays(t,-i));return a;}
+function sudokuPct(day){var s=Mom.get(day)&&Mom.get(day).sudoku;if(!s)return null;if(s.done)return 100;return s.total?Math.round(100*s.filled/s.total):0;}
+
+function render(){
+  var days=lastDays(14),W=640,TODAY=Mom.today();
+  var streak=0,d=TODAY,r0=Mom.get(d);
+  if(!(r0&&r0.sudoku&&r0.sudoku.done))d=Mom.addDays(d,-1);
+  while(Mom.get(d)&&Mom.get(d).sudoku&&Mom.get(d).sudoku.done){streak++;d=Mom.addDays(d,-1);}
+  var wkDone=0,wkMeds=0;
+  lastDays(7).forEach(function(x){var r=Mom.get(x);if(r&&r.sudoku&&r.sudoku.done)wkDone++;if(r&&r.meds)MEDS.forEach(function(m){if(r.meds[m.k])wkMeds++;});});
+  var tiles=$('#tiles');tiles.textContent='';
+  [[streak,'日 つづけて完成'],[wkDone+'/7','今週の数独'],[wkMeds+'/21','今週のくすり']].forEach(function(t){
+    var el=document.createElement('div');el.className='tile';
+    var b=document.createElement('b');b.textContent=t[0];var sp=document.createElement('span');sp.textContent=t[1];
+    el.appendChild(b);el.appendChild(sp);tiles.appendChild(el);
+  });
+
+  var L=40,Rr=W-10,T=14,Bt=178,bw=(Rr-L)/days.length;
+  function showLabel(i){return i%2===days.length%2||i===days.length-1;}
+
+  var svg=$('#chSudoku');svg.textContent='';
+  [0,50,100].forEach(function(g){var y=Bt-(Bt-T)*g/100;
+    svg.appendChild(se('line',{x1:L,x2:Rr,y1:y,y2:y,stroke:'var(--line)','stroke-width':1}));
+    svg.appendChild(se('text',{x:L-6,y:y+4,'text-anchor':'end'},g+'%'));});
+  days.forEach(function(day,i){
+    var p=sudokuPct(day),x=L+i*bw+bw*.18,w=bw*.64;
+    if(p!==null){
+      var h=Math.max(2,(Bt-T)*p/100),done=Mom.get(day).sudoku.done;
+      svg.appendChild(se('rect',{x:x,y:Bt-h,width:w,height:h,rx:4,style:done?'fill:var(--accent)':'fill:var(--accent-soft);stroke:var(--accent);stroke-width:2'}));
+    }
+    if(showLabel(i))svg.appendChild(se('text',{x:x+w/2,y:Bt+17,'text-anchor':'middle'},Mom.mmdd(day)));
+  });
+
+  var lv=$('#chLevel');lv.textContent='';
+  var T2=14,B2=160,n=Mom.LEVELS.length;
+  function ly(l){return B2-(B2-T2)*l/(n-1);}
+  for(var l=0;l<n;l++){
+    lv.appendChild(se('line',{x1:L,x2:Rr,y1:ly(l),y2:ly(l),stroke:'var(--line)','stroke-width':1}));
+    lv.appendChild(se('text',{x:L-6,y:ly(l)+4,'text-anchor':'end'},String(l+1)));
+  }
+  var pts=[];
+  days.forEach(function(day,i){var r=Mom.get(day),s=r&&r.sudoku;if(s&&typeof s.level==='number')pts.push({x:L+i*bw+bw/2,y:ly(s.level),done:s.done});});
+  if(pts.length>1)lv.appendChild(se('polyline',{points:pts.map(function(p){return p.x+','+p.y;}).join(' '),fill:'none',stroke:'var(--accent)','stroke-width':3,'stroke-linejoin':'round'}));
+  pts.forEach(function(p){lv.appendChild(se('circle',{cx:p.x,cy:p.y,r:7,style:p.done?'fill:var(--accent)':'fill:var(--panel);stroke:var(--accent);stroke-width:3'}));});
+  days.forEach(function(day,i){if(showLabel(i))lv.appendChild(se('text',{x:L+i*bw+bw/2,y:B2+24,'text-anchor':'middle'},Mom.mmdd(day)));});
+  if(!pts.length)lv.appendChild(se('text',{x:W/2,y:90,'text-anchor':'middle'},'数独を始めると、ここに表示されます'));
+
+  var mg=$('#chMeds');mg.textContent='';
+  var gx0=L+58,cw=(Rr-gx0)/days.length;
+  MEDS.forEach(function(m,r){
+    var y=28+r*40;
+    mg.appendChild(se('text',{x:gx0-10,y:y+4,'text-anchor':'end'},m.tag));
+    days.forEach(function(day,i){
+      var rec=Mom.get(day),took=rec&&rec.meds&&rec.meds[m.k];
+      mg.appendChild(se('circle',{cx:gx0+i*cw+cw/2,cy:y,r:11,style:took?'fill:'+COLORS[m.k]:'fill:none;stroke:var(--line);stroke-width:2'}));
+    });
+  });
+  days.forEach(function(day,i){if(showLabel(i))mg.appendChild(se('text',{x:gx0+i*cw+cw/2,y:152,'text-anchor':'middle'},Mom.mmdd(day)));});
+
+  var tb=$('#logTable');tb.textContent='';
+  var head=document.createElement('tr');
+  ['日','数独','レベル','時間','朝','夜','寝る前'].forEach(function(h){var th=document.createElement('th');th.textContent=h;head.appendChild(th);});
+  tb.appendChild(head);
+  days.slice().reverse().forEach(function(day){
+    var r=Mom.get(day)||{},s=r.sudoku,m=r.meds||{},tr=document.createElement('tr');
+    var cols=[Mom.mmdd(day)+'（'+Mom.dow(day)+'）',s?(s.done?'完成':(sudokuPct(day)+'%')):'—',s&&typeof s.level==='number'?String(s.level+1):'—',s?Mom.fmt(s.elapsed|0):'—',
+      m.morning?Mom.hhmm(m.morning):'—',m.night?Mom.hhmm(m.night):'—',m.bed?Mom.hhmm(m.bed):'—'];
+    cols.forEach(function(c){var td=document.createElement('td');td.textContent=c;tr.appendChild(td);});
+    tb.appendChild(tr);
+  });
+  $('#sync').textContent=Mom.status().text||'';
+}
+Mom.onChange(render);
+render();
+})();
+</script>
+</body>
+</html>

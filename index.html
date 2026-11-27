@@ -177,6 +177,39 @@ h2 { margin: .3rem 0 .4rem; font-size: 1.9rem; font-weight: 700; color: var(--su
 .napside .at { font-size: 2.6rem; font-weight: 700; line-height: 1.4; }
 .napstop { min-height: 8rem; border-radius: 1.4rem; border: .25rem solid var(--ink); font-size: 3rem; font-weight: 800; text-align: center; }
 
+/* ---- 毎日（くすり・数独） ---- */
+.meds { display: grid; gap: 1.2rem; margin-top: .6rem; }
+.med {
+  width: 100%; min-height: 11rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1rem 1.6rem;
+  padding: 1.2rem 1.8rem; border-radius: 1.4rem; background: var(--panel); border: .25rem solid var(--line);
+}
+.med:active { transform: scale(.99); }
+.med .nm { font-size: 3.4rem; font-weight: 800; line-height: 1.15; }
+.med .tg { font-size: 1.9rem; color: var(--sub); font-weight: 600; margin-top: .2rem; font-variant-numeric: tabular-nums; }
+.med .bt { min-width: 14rem; min-height: 7.4rem; display: flex; align-items: center; justify-content: center; border-radius: 1.2rem; border: .25rem solid var(--accent); color: var(--accent); font-size: 2.8rem; font-weight: 800; }
+.med.now { border-color: var(--accent); }
+.med.now .tg { color: var(--accent); font-weight: 800; }
+.med.done { background: var(--ok); border-color: var(--ok); color: #fff; }
+.med.done .tg { color: #fff; opacity: .94; }
+.med.done .bt { background: #fff; border-color: #fff; color: var(--ok); }
+.med.ask { background: #8A4B00; border-color: #8A4B00; color: #fff; }
+.med.ask .tg { color: #fff; }
+.med.ask .bt { background: #fff; border-color: #fff; color: #8A4B00; }
+[data-theme="night"] .med.done .bt, [data-theme="night"] .med.ask .bt { color: #10241a; }
+.sdk { margin-top: .6rem; padding: 1.6rem 1.8rem; border-radius: 1.4rem; background: var(--panel); border: .25rem solid var(--line); display: grid; gap: 1.2rem; }
+.sdk .l1 { display: flex; justify-content: space-between; align-items: baseline; gap: 1.2rem; flex-wrap: wrap; }
+.sdk .lv { font-size: 3rem; font-weight: 800; }
+.sdk .stt { font-size: 2.2rem; font-weight: 800; padding: .1rem 1.4rem; border-radius: 99rem; background: var(--accent-soft); color: var(--accent); }
+.sdk .stt.ok { background: var(--ok); color: #fff; }
+.sdk .bar { height: 1.4rem; border-radius: 99rem; background: var(--line); overflow: hidden; }
+.sdk .bar i { display: block; height: 100%; background: var(--accent); border-radius: 99rem; }
+.sdk .tx { font-size: 2.1rem; color: var(--sub); }
+.sdk .acts { display: grid; grid-template-columns: 2fr 1fr; gap: 1.2rem; }
+.sdk a { min-height: 7.4rem; display: flex; align-items: center; justify-content: center; border-radius: 1.2rem; font-size: 2.8rem; font-weight: 800; text-decoration: none; text-align: center; }
+.sdk a.go { background: var(--accent); color: var(--accent-ink); }
+.sdk a.sub { border: .25rem solid var(--line); color: var(--ink); }
+.sdk a:active { transform: scale(.98); }
+
 /* ---- 大きく表示（予定を押したとき） ---- */
 .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: flex; align-items: center; justify-content: center; padding: 2rem; z-index: 5; }
 .sheet[hidden] { display: none; }
@@ -264,6 +297,7 @@ h2 { margin: .3rem 0 .4rem; font-size: 1.9rem; font-weight: 700; color: var(--su
 <div class="toast" id="toast" hidden></div>
 <div class="net" id="net" hidden></div>
 
+<script src="/records.js"></script>
 <script>
 const q = new URLSearchParams(location.search);
 const KEY = q.get('key') || '';
@@ -325,6 +359,7 @@ const ICON = {
   week: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/>',
   todo: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5.2-6"/>',
   nap: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  care: '<rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-40 12 12)"/><path d="M8.6 8.6l6.8 6.8"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
@@ -388,6 +423,47 @@ function viewTodo(today) {
   html += open.length ? open.map((t) => taskRow(t, can, today)).join('') : `<div class="empty">${done.length ? 'ぜんぶ できました！' : 'やることは ありません'}</div>`;
   if (done.length) html += `<h2 style="margin-top:1.6rem">きょう できたこと</h2>` + done.map((t) => taskRow(t, can, today)).join('');
   return html;
+}
+
+/* ---- 毎日：くすり・数独（記録は records.js が端末とサーバーに保存する） ---- */
+const MEDS = [
+  { k: 'morning', nm: '朝のくすり', tg: '朝ごはんのあと', from: 5, to: 11 },
+  { k: 'night', nm: '夜のくすり', tg: '晩ごはんのあと', from: 17, to: 21 },
+  { k: 'bed', nm: '寝る前のくすり', tg: 'おやすみの前', from: 21, to: 29 },   // 21時〜翌5時
+];
+const medAsk = {};   // 取り消しの確認中（4秒間）
+const hh24 = () => { const h = Mom.hour(); return h < 5 ? h + 24 : h; };
+function careBadge() {
+  if (typeof Mom === 'undefined') return 0;
+  const day = Mom.get(Mom.today()), h = hh24();
+  const meds = MEDS.filter((m) => h >= m.from && !(day && day.meds && day.meds[m.k])).length;
+  const sdk = day && day.sudoku && day.sudoku.done ? 0 : 1;
+  return meds + sdk;
+}
+function viewCare() {
+  if (typeof Mom === 'undefined') return '<h2>毎日</h2><div class="empty">よみこめません。もう一度ひらいてください</div>';
+  const day = Mom.get(Mom.today()), h = hh24();
+  let html = '<h2>くすり（のんだら おす）</h2><div class="meds">' + MEDS.map((m) => {
+    const at = day && day.meds && day.meds[m.k], ask = medAsk[m.k] && medAsk[m.k] > Date.now(), isNow = h >= m.from && h < m.to;
+    const cls = ask ? 'ask' : at ? 'done' : isNow ? 'now' : '';
+    const tg = ask ? 'もう一度おすと、取り消します' : at ? `のみました　${Mom.hhmm(at)}` : isNow ? `${m.tg}　のんだら おしてください` : `${m.tg}　まだ`;
+    return `<button class="med ${cls}" data-med="${m.k}"><div><div class="nm">${m.nm}</div><div class="tg">${tg}</div></div><div class="bt">${at && !ask ? 'のんだ' : ask ? '取り消す' : 'のんだ'}</div></button>`;
+  }).join('') + '</div>';
+  const s = day && day.sudoku, lv = s ? s.level : Mom.levelFor(Mom.today());
+  const pct = s ? (s.done ? 100 : s.total ? Math.round(100 * s.filled / s.total) : 0) : 0;
+  const state = s && s.done ? '完成' : s && s.filled > 0 ? '途中' : 'まだ';
+  const tx = state === '完成' ? 'きょうの数独は 完成です。よくできました。' : state === '途中' ? 'いい調子です。つづきから できます。' : '毎日すこしずつ。1マスだけでも だいじょうぶです。';
+  html += `<h2 style="margin-top:1.8rem">きょうの数独</h2><div class="sdk"><div class="l1"><span class="lv">${Mom.LEVELS[lv].name}（${lv + 1}/${Mom.LEVELS.length}）</span><span class="stt ${state === '完成' ? 'ok' : ''}">${state}</span></div>
+    <div class="bar"><i style="width:${pct}%"></i></div><div class="tx">${tx}</div>
+    <div class="acts"><a class="go" href="${esc(Mom.link('/sudoku'))}">${state === '完成' ? '盤面をながめる' : state === '途中' ? 'つづきをやる' : '数独をはじめる'}</a><a class="sub" href="${esc(Mom.link('/log'))}">きろく</a></div></div>`;
+  return html;
+}
+function toggleMed(k) {
+  if (typeof Mom === 'undefined') return;
+  const day = Mom.get(Mom.today()), at = day && day.meds && day.meds[k];
+  if (!at) { Mom.update(Mom.today(), (d) => { d.meds[k] = Date.now(); }); return; }
+  if (medAsk[k] && medAsk[k] > Date.now()) { medAsk[k] = 0; Mom.update(Mom.today(), (d) => { delete d.meds[k]; }); return; }
+  medAsk[k] = Date.now() + 4000; render(true); setTimeout(() => render(true), 4100);
 }
 
 /* ---- ひるねタイマー（この端末に覚えておくので、ページを開き直しても続く） ---- */
@@ -564,11 +640,11 @@ function render(force) {
 
   const openTasks = (data?.tasks || []).filter((t) => !t.done).length;
   const tab = (id, label, badge) => `<button class="tab" data-view="${id}" aria-selected="${view === id}">${svg(id)}<span>${label}</span>${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
-  const tabsHtml = tab('today', 'きょう') + tab('tomorrow', 'あした') + tab('week', '1週間') + tab('todo', 'やること', openTasks || '') + tab('nap', 'ひるね');
+  const tabsHtml = tab('today', 'きょう') + tab('tomorrow', 'あした') + tab('week', '1週間') + tab('todo', 'やること', openTasks || '') + tab('care', '毎日', careBadge() || '') + tab('nap', 'ひるね');
   if (lastHtml.tabs !== tabsHtml) { $('tabs').innerHTML = tabsHtml; lastHtml.tabs = tabsHtml; }
 
   const evs = (data?.events || []).map(norm);
-  const html = view === 'tomorrow' ? viewTomorrow(evs, n, today) : view === 'week' ? viewWeek(evs, n, today) : view === 'todo' ? viewTodo(today) : view === 'nap' ? viewNap() : viewToday(evs, n, today);
+  const html = view === 'tomorrow' ? viewTomorrow(evs, n, today) : view === 'week' ? viewWeek(evs, n, today) : view === 'todo' ? viewTodo(today) : view === 'care' ? viewCare() : view === 'nap' ? viewNap() : viewToday(evs, n, today);
   const key = view + '|' + html;
   if (force || lastHtml.view !== key) {
     const el = $('view'), keep = lastHtml.viewName === view ? el.scrollTop : 0;
@@ -680,6 +756,7 @@ document.addEventListener('click', (ev) => {
   if (t.dataset.view) { view = t.dataset.view; $('view').scrollTop = 0; lastAnchor = ''; render(true); return; }
   if (t.hasAttribute('data-size')) { sizeIdx = (sizeIdx + 1) % SIZES.length; try { localStorage.setItem('sizeIdx', String(sizeIdx)); } catch (e) {} render(true); return; }
   if (t.hasAttribute('data-sound')) { unlockAudio(); setTimeout(() => chime(false), 150); return; }
+  if (t.dataset.med) return toggleMed(t.dataset.med);
   if (t.dataset.nap) return startNap(Number(t.dataset.nap));
   if (t.hasAttribute('data-napstop')) return stopNap();
   if (t.dataset.eid) return openSheet(t.dataset.eid);
@@ -710,6 +787,7 @@ async function load() {
   render(); checkAlerts();
 }
 load();
+if (typeof Mom !== 'undefined') Mom.onChange(() => render());   // くすり・数独の記録が変わったら描き直す
 try { $('view').focus({ preventScroll: true }); } catch (e) {}
 setInterval(load, 60e3);
 setInterval(() => render(), 5e3);

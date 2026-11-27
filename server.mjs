@@ -178,13 +178,43 @@ async function setTaskDone(id, done) {
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 const keyOk = (k) => crypto.timingSafeEqual(sha(k || ''), sha(KEY));
 const HTML = fs.readFileSync(path.join(HERE, 'index.html'));
-const VERSION = crypto.createHash('sha256').update(HTML).digest('hex').slice(0, 12);   // ページの版。新しい版を出すと変わる（画面側はこれを見て読み込み直す）
-const readBody = (req) => new Promise((resolve, reject) => {
+const SUB_PAGES = { '/sudoku': fs.readFileSync(path.join(HERE, 'sudoku.html')), '/log': fs.readFileSync(path.join(HERE, 'log.html')) };
+const RECORDS_JS = fs.readFileSync(path.join(HERE, 'records.js'));
+const VERSION = crypto.createHash('sha256').update(HTML).update(SUB_PAGES['/sudoku']).update(SUB_PAGES['/log']).update(RECORDS_JS).digest('hex').slice(0, 12);   // ページの版。新しい版を出すと変わる（画面側はこれを見て読み込み直す）
+const readBody = (req, max = 2048) => new Promise((resolve, reject) => {
   let n = 0; const chunks = [];
-  req.on('data', (c) => { n += c.length; if (n > 2048) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+  req.on('data', (c) => { n += c.length; if (n > max) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
   req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
   req.on('error', reject);
 });
+
+/* ---------- くすり・数独の記録 ----------
+   保存先は DATA_DIR/records.json。Renderの無料プランは再起動でファイルが消えるが、
+   iPad側が自分の記録を持っていて、サーバーが空だと送り直してくる（records.js）。 */
+const DATA_DIR = process.env.DATA_DIR || path.join(HERE, 'data');
+const REC_FILE = path.join(DATA_DIR, 'records.json');
+let records = {};
+try { records = JSON.parse(fs.readFileSync(REC_FILE, 'utf8')); } catch { /* 初回は空 */ }
+function persistRecords() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(REC_FILE + '.tmp', JSON.stringify(records));
+    fs.renameSync(REC_FILE + '.tmp', REC_FILE);
+  } catch (e) { console.error('記録の保存に失敗:', e.message); }
+}
+function putDays(days) {
+  let n = 0;
+  for (const [date, day] of Object.entries(days || {})) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !day || typeof day !== 'object' || Array.isArray(day)) continue;
+    if (JSON.stringify(day).length > 20000) continue;
+    const u = Number(day.u) || 0;
+    if (!records[date] || (records[date].u || 0) <= u) { records[date] = day; n++; }
+  }
+  const keys = Object.keys(records).sort();
+  while (keys.length > 400) delete records[keys.shift()];
+  if (n) persistRecords();
+  return n;
+}
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -198,9 +228,18 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/healthz') return send(200, 'text/plain', 'ok');
   if (url.pathname === '/robots.txt') return send(200, 'text/plain', 'User-agent: *\nDisallow: /\n');
 
-  if (['/', '/api/data', '/api/task'].includes(url.pathname)) {
+  if (url.pathname === '/records.js') return send(200, 'application/javascript; charset=utf-8', RECORDS_JS);
+
+  if (['/', '/sudoku', '/log', '/api/data', '/api/task', '/api/records'].includes(url.pathname)) {
     if (!keyOk(url.searchParams.get('key'))) return send(404, 'text/plain', 'Not found');
     if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', HTML);
+    if (url.pathname in SUB_PAGES) return send(200, 'text/html; charset=utf-8', SUB_PAGES[url.pathname]);
+    if (url.pathname === '/api/records') {
+      if (req.method === 'GET') return json(200, { records });
+      if (req.method !== 'POST') return json(405, { error: 'GETかPOSTで呼んでください' });
+      try { return json(200, { ok: true, saved: putDays(JSON.parse(await readBody(req, 262144)).days) }); }
+      catch { return json(400, { error: '形式が正しくありません' }); }
+    }
     try {
       if (url.pathname === '/api/data') return json(200, { ...(await getData()), version: VERSION });
       // POST /api/task  {id, done}
