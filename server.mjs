@@ -189,7 +189,7 @@ const VERSION = crypto.createHash('sha256').update(HTML).update(SUB_PAGES['/sudo
    送信は Google Apps Script のウェブアプリ（apps-script/Code.gs）に、HTTPSで件名と本文を送るだけ。
    宛先はスクリプト側に固定してあるので、パスワードや鍵はいらない。RenderのFreeはSMTPが使えないため、この方式にしている。
    環境変数: MAIL_URL（ウェブアプリのURL。https://script.google.com/macros/s/…/exec）/ MAIL_DRY=1（送らず画面ログだけ） */
-const MAIL_URL = process.env.MAIL_URL || '';
+const MAIL_URL = (process.env.MAIL_URL || '').trim().split(/\s+/)[0];   // 前後の空白や、URLが2つ並んで入っていても、最初の1つだけ使う
 const MAIL_DRY = process.env.MAIL_DRY === '1';
 const mailReady = () => MAIL_DRY || /^https:\/\/script\.google\.com\//.test(MAIL_URL);
 async function sendMail(subject, text) {
@@ -202,7 +202,12 @@ async function sendMail(subject, text) {
   });
   const body = await r.text();
   let j = null; try { j = JSON.parse(body); } catch { /* HTMLのエラー画面など */ }
-  if (!r.ok || !j || j.ok !== true) throw new Error(`メール送信に失敗 (${r.status}) ${j && j.error ? j.error : body.replace(/\s+/g, ' ').slice(0, 120)}`);
+  if (!r.ok || !j || j.ok !== true) {
+    // Googleの画面(HTML)が返ったときは、URLか公開設定がちがう。原因を探せるよう、返事の場所と、設定したURLの長さ・末尾を添える
+    let where = ''; try { const u = new URL(r.url); where = u.host + u.pathname.slice(0, 24); } catch { /* ignore */ }
+    const why = j && j.error ? j.error : 'Apps Scriptが想定外の画面を返しました（URLか公開設定を確認）';
+    throw new Error(`メール送信に失敗 (${r.status}) ${why}［返事の場所 ${where}／設定したURLの長さ ${MAIL_URL.length}・末尾 ${MAIL_URL.slice(-6)}］`);
+  }
 }
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const SETTLE = 3 * 60e3, LATE_HOUR = 10, LATE_END = 13, QUIET = 10 * 60e3;
