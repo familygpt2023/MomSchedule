@@ -184,21 +184,23 @@ const VERSION = crypto.createHash('sha256').update(HTML).update(SUB_PAGES['/sudo
 /* ---------- 朝のきろくメール ----------
    朝のくすり・体重・血圧の3つがそろったら、すぐ送る。10時になってもそろわないときは、
    そろっていない分を書いて1通だけ送る。1日1通。送信済みの印は記録(mailed)に残す。
-   送信は Resend（HTTPS）。RenderのFreeはSMTPが使えないため。
-   環境変数: RESEND_API_KEY / MAIL_TO（省略時は下の宛先）/ MAIL_FROM / MAIL_DRY=1（送らず画面ログだけ） */
-const MAIL_TO = process.env.MAIL_TO || 'Mainuka33678@gmail.com';
-const MAIL_FROM = process.env.MAIL_FROM || '母の見守り <onboarding@resend.dev>';
-const RESEND_KEY = process.env.RESEND_API_KEY || '';
+   送信は Google Apps Script のウェブアプリ（apps-script/Code.gs）に、HTTPSで件名と本文を送るだけ。
+   宛先はスクリプト側に固定してあるので、パスワードや鍵はいらない。RenderのFreeはSMTPが使えないため、この方式にしている。
+   環境変数: MAIL_URL（ウェブアプリのURL。https://script.google.com/macros/s/…/exec）/ MAIL_DRY=1（送らず画面ログだけ） */
+const MAIL_URL = process.env.MAIL_URL || '';
 const MAIL_DRY = process.env.MAIL_DRY === '1';
-const mailReady = () => MAIL_DRY || !!RESEND_KEY;
+const mailReady = () => MAIL_DRY || /^https:\/\/script\.google\.com\//.test(MAIL_URL);
 async function sendMail(subject, text) {
-  if (MAIL_DRY) { console.log('[MAIL_DRY]', MAIL_TO, '|', subject, '\n' + text); return; }
-  const r = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${RESEND_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: MAIL_FROM, to: [MAIL_TO], subject, text }),
+  if (MAIL_DRY) { console.log('[MAIL_DRY]', subject, '\n' + text); return; }
+  // Apps Script は結果を別のアドレスへ転送して返す。fetch は自動で追いかける
+  const r = await fetch(MAIL_URL, {
+    method: 'POST', redirect: 'follow', signal: AbortSignal.timeout(30e3),
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ subject, text }),
   });
-  if (!r.ok) throw new Error(`メール送信に失敗 (${r.status}) ${(await r.text()).slice(0, 200)}`);
+  const body = await r.text();
+  let j = null; try { j = JSON.parse(body); } catch { /* HTMLのエラー画面など */ }
+  if (!r.ok || !j || j.ok !== true) throw new Error(`メール送信に失敗 (${r.status}) ${j && j.error ? j.error : body.replace(/\s+/g, ' ').slice(0, 120)}`);
 }
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const jstDate = (ms = Date.now()) => new Date(ms + JST);
@@ -291,7 +293,7 @@ http.createServer(async (req, res) => {
     if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', HTML);
     if (url.pathname in SUB_PAGES) return send(200, 'text/html; charset=utf-8', SUB_PAGES[url.pathname]);
     if (url.pathname === '/api/records') {
-      if (req.method === 'GET') { firstSyncAt ||= Date.now(); return json(200, { records, mail: { configured: mailReady(), to: MAIL_TO } }); }
+      if (req.method === 'GET') { firstSyncAt ||= Date.now(); return json(200, { records, mail: { configured: mailReady() } }); }
       if (req.method !== 'POST') return json(405, { error: 'GETかPOSTで呼んでください' });
       try {
         const saved = putDays(JSON.parse(await readBody(req, 262144)).days);
@@ -301,8 +303,8 @@ http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/mail-test') {   // メール設定の確認用：POSTすると、テストメールを1通送る
       if (req.method !== 'POST') return json(405, { error: 'POSTで呼んでください' });
-      if (!mailReady()) return json(503, { error: 'メールの設定がありません（RESEND_API_KEY）' });
-      try { await sendMail('【母の見守り】テスト送信', '予定表からの、テストメールです。このメールが届いていれば、朝のきろくも届きます。'); return json(200, { ok: true, to: MAIL_TO }); }
+      if (!mailReady()) return json(503, { error: 'メールの設定がありません（MAIL_URL）' });
+      try { await sendMail('【母の見守り】テスト送信', '予定表からの、テストメールです。このメールが届いていれば、朝のきろくも届きます。'); return json(200, { ok: true }); }
       catch (e) { return json(502, { error: e.message }); }
     }
     try {
