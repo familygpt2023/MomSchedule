@@ -72,6 +72,17 @@ th { font-size: 15px; color: var(--sub); font-weight: 700; }
     <div class="legend"><span><i style="background:var(--morning)"></i>朝</span><span><i style="background:var(--night)"></i>夜</span><span><i style="background:var(--bed)"></i>寝る前</span></div>
   </section>
   <section class="card">
+    <h2>体重</h2>
+    <p class="lead">直近30日。単位は kg です。</p>
+    <div class="scroll"><svg class="chart" id="chWeight" viewBox="0 0 640 200" role="img" aria-label="体重のグラフ"></svg></div>
+  </section>
+  <section class="card">
+    <h2>血圧</h2>
+    <p class="lead">直近30日。単位は mmHg です。</p>
+    <div class="scroll"><svg class="chart" id="chBp" viewBox="0 0 640 200" role="img" aria-label="血圧のグラフ"></svg></div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>上（高いほう）</span><span><i style="background:var(--bed)"></i>下（低いほう）</span></div>
+  </section>
+  <section class="card">
     <h2>日ごとのようす</h2>
     <div class="scroll"><table id="logTable"></table></div>
   </section>
@@ -148,14 +159,45 @@ function render(){
   });
   days.forEach(function(day,i){if(showLabel(i))mg.appendChild(se('text',{x:gx0+i*cw+cw/2,y:152,'text-anchor':'middle'},Mom.mmdd(day)));});
 
+  /* 体重・血圧（直近30日）：数字の範囲に合わせた目盛りで描く */
+  var d30=lastDays(30);
+  function drawLines(el,series,unit){
+    el.textContent='';
+    var vals=[];
+    d30.forEach(function(day){series.forEach(function(s){var v=s.get(day);if(v!=null)vals.push(v);});});
+    if(!vals.length){el.appendChild(se('text',{x:320,y:100,'text-anchor':'middle'},'記録が入ると、ここに表示されます'));return;}
+    var mn=Math.min.apply(null,vals),mx=Math.max.apply(null,vals);
+    if(mn===mx){mn-=1;mx+=1;}
+    var pad=(mx-mn)*.2;mn=Math.floor(mn-pad);mx=Math.ceil(mx+pad);
+    var L=48,Rr=626,T=16,Bt=170,cw=(Rr-L)/d30.length;
+    function y(v){return Bt-(Bt-T)*(v-mn)/(mx-mn);}
+    [mn,(mn+mx)/2,mx].forEach(function(g){
+      el.appendChild(se('line',{x1:L,x2:Rr,y1:y(g),y2:y(g),stroke:'var(--line)','stroke-width':1}));
+      el.appendChild(se('text',{x:L-6,y:y(g)+4,'text-anchor':'end'},String(Math.round(g*10)/10)));
+    });
+    series.forEach(function(s){
+      var pts=[];
+      d30.forEach(function(day,i){var v=s.get(day);if(v!=null)pts.push({x:L+i*cw+cw/2,y:y(v),v:v});});
+      if(pts.length>1)el.appendChild(se('polyline',{points:pts.map(function(p){return p.x+','+p.y;}).join(' '),fill:'none',stroke:s.color,'stroke-width':3,'stroke-linejoin':'round'}));
+      pts.forEach(function(p){el.appendChild(se('circle',{cx:p.x,cy:p.y,r:5,style:'fill:'+s.color}));});
+      if(pts.length){var p=pts[pts.length-1];el.appendChild(se('text',{x:Math.min(p.x,Rr-14),y:p.y-10,'text-anchor':'middle',style:'fill:'+s.color+';font-weight:700;font-size:15px'},String(p.v)+(s.unit||'')));}
+    });
+    d30.forEach(function(day,i){if(i%6===d30.length%6||i===d30.length-1)el.appendChild(se('text',{x:L+i*cw+cw/2,y:Bt+20,'text-anchor':'middle'},Mom.mmdd(day)));});
+  }
+  drawLines($('#chWeight'),[{color:'var(--accent)',unit:'kg',get:function(day){var r=Mom.get(day);return r&&r.weight?r.weight.v:null;}}]);
+  drawLines($('#chBp'),[
+    {color:'var(--accent)',get:function(day){var r=Mom.get(day);return r&&r.bp?r.bp.sys:null;}},
+    {color:'var(--bed)',get:function(day){var r=Mom.get(day);return r&&r.bp?r.bp.dia:null;}}]);
+
   var tb=$('#logTable');tb.textContent='';
   var head=document.createElement('tr');
-  ['日','数独','レベル','時間','朝','夜','寝る前'].forEach(function(h){var th=document.createElement('th');th.textContent=h;head.appendChild(th);});
+  ['日','数独','レベル','時間','朝','夜','寝る前','体重','血圧'].forEach(function(h){var th=document.createElement('th');th.textContent=h;head.appendChild(th);});
   tb.appendChild(head);
   days.slice().reverse().forEach(function(day){
     var r=Mom.get(day)||{},s=r.sudoku,m=r.meds||{},tr=document.createElement('tr');
     var cols=[Mom.mmdd(day)+'（'+Mom.dow(day)+'）',s?(s.done?'完成':(sudokuPct(day)+'%')):'—',s&&typeof s.level==='number'?String(s.level+1):'—',s?Mom.fmt(s.elapsed|0):'—',
-      m.morning?Mom.hhmm(m.morning):'—',m.night?Mom.hhmm(m.night):'—',m.bed?Mom.hhmm(m.bed):'—'];
+      m.morning?Mom.hhmm(m.morning):'—',m.night?Mom.hhmm(m.night):'—',m.bed?Mom.hhmm(m.bed):'—',
+      r.weight?r.weight.v+'kg':'—',r.bp?r.bp.sys+'/'+r.bp.dia:'—'];
     cols.forEach(function(c){var td=document.createElement('td');td.textContent=c;tr.appendChild(td);});
     tb.appendChild(tr);
   });

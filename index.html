@@ -210,6 +210,25 @@ h2 { margin: .3rem 0 .4rem; font-size: 1.9rem; font-weight: 700; color: var(--su
 .sdk a.sub { border: .25rem solid var(--line); color: var(--ink); }
 .sdk a:active { transform: scale(.98); }
 
+/* ---- 体重・血圧の入力（大きな数字ボタン。高さは文字の大きさに左右されないよう --u で決める） ---- */
+.vt { font-size: 3.4rem; font-weight: 800; }
+.vwrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.6rem 2rem; align-items: start; }
+.vleft { display: grid; gap: 1rem; align-content: start; }
+.vf { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 1rem; padding: .9rem 1.4rem; border-radius: 1.2rem; border: .25rem solid var(--line); background: var(--panel); }
+.vf.on { border-color: var(--accent); background: var(--accent-soft); }
+.vf .l { font-size: 2rem; color: var(--sub); font-weight: 700; }
+.vf .n { font-size: 4.4rem; font-weight: 900; font-variant-numeric: tabular-nums; min-width: 8rem; text-align: right; line-height: 1.1; }
+.vf .u { font-size: 1.8rem; color: var(--sub); }
+.verr { min-height: 1.4em; font-size: 2.1rem; font-weight: 700; color: var(--red); }
+.kp { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+.kp button { min-height: calc(var(--u) * 6.4); border-radius: 1.2rem; border: .2rem solid var(--line); background: var(--panel); font-size: 4rem; font-weight: 800; text-align: center; }
+.kp button:active { background: var(--accent-soft); }
+.vact { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
+.vact button { min-height: calc(var(--u) * 6.2); border-radius: 1.2rem; font-size: 2.7rem; font-weight: 800; text-align: center; border: .25rem solid var(--line); }
+.vact .ok { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+@media (max-aspect-ratio: 1/1) { .vwrap { grid-template-columns: minmax(0, 1fr); } }
+.mailnote { margin-top: 1.4rem; font-size: 1.8rem; color: var(--sub); }
+
 /* ---- 大きく表示（予定を押したとき） ---- */
 .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); display: flex; align-items: center; justify-content: center; padding: 2rem; z-index: 5; }
 .sheet[hidden] { display: none; }
@@ -438,7 +457,8 @@ function careBadge() {
   const day = Mom.get(Mom.today()), h = hh24();
   const meds = MEDS.filter((m) => h >= m.from && !(day && day.meds && day.meds[m.k])).length;
   const sdk = day && day.sudoku && day.sudoku.done ? 0 : 1;
-  return meds + sdk;
+  const vit = h >= 5 ? (day && day.weight ? 0 : 1) + (day && day.bp ? 0 : 1) : 0;   // 体重・血圧（朝5時から）
+  return meds + vit + sdk;
 }
 function viewCare() {
   if (typeof Mom === 'undefined') return '<h2>毎日</h2><div class="empty">よみこめません。もう一度ひらいてください</div>';
@@ -449,6 +469,10 @@ function viewCare() {
     const tg = ask ? 'もう一度おすと、取り消します' : at ? `のみました　${Mom.hhmm(at)}` : isNow ? `${m.tg}　のんだら おしてください` : `${m.tg}　まだ`;
     return `<button class="med ${cls}" data-med="${m.k}"><div><div class="nm">${m.nm}</div><div class="tg">${tg}</div></div><div class="bt">${at && !ask ? 'のんだ' : ask ? '取り消す' : 'のんだ'}</div></button>`;
   }).join('') + '</div>';
+  const wt = day && day.weight, bp = day && day.bp;
+  html += '<h2 style="margin-top:1.8rem">はかる（はかったら きろく）</h2><div class="meds">' +
+    `<button class="med ${wt ? 'done' : ''}" data-vit="weight"><div><div class="nm">体重</div><div class="tg">${wt ? `${wt.v} kg　${Mom.hhmm(wt.at)}` : 'まだ　はかったら おしてください'}</div></div><div class="bt">${wt ? '直す' : 'きろく'}</div></button>` +
+    `<button class="med ${bp ? 'done' : ''}" data-vit="bp"><div><div class="nm">血圧</div><div class="tg">${bp ? `${bp.sys} / ${bp.dia}${bp.pulse ? `　脈 ${bp.pulse}` : ''}　${Mom.hhmm(bp.at)}` : 'まだ　はかったら おしてください'}</div></div><div class="bt">${bp ? '直す' : 'きろく'}</div></button></div>`;
   const s = day && day.sudoku, lv = s ? s.level : Mom.levelFor(Mom.today());
   const pct = s ? (s.done ? 100 : s.total ? Math.round(100 * s.filled / s.total) : 0) : 0;
   const state = s && s.done ? '完成' : s && s.filled > 0 ? '途中' : 'まだ';
@@ -456,7 +480,62 @@ function viewCare() {
   html += `<h2 style="margin-top:1.8rem">きょうの数独</h2><div class="sdk"><div class="l1"><span class="lv">${Mom.LEVELS[lv].name}（${lv + 1}/${Mom.LEVELS.length}）</span><span class="stt ${state === '完成' ? 'ok' : ''}">${state}</span></div>
     <div class="bar"><i style="width:${pct}%"></i></div><div class="tx">${tx}</div>
     <div class="acts"><a class="go" href="${esc(Mom.link('/sudoku'))}">${state === '完成' ? '盤面をながめる' : state === '途中' ? 'つづきをやる' : '数独をはじめる'}</a><a class="sub" href="${esc(Mom.link('/log'))}">きろく</a></div></div>`;
+  const mi = Mom.mail();
+  if (mi && mi.configured) html += `<div class="mailnote">朝のくすり・体重・血圧が そろうと、ご家族にメールで おしらせします${day && day.mailed && day.mailed.morning ? `（きょうは ${Mom.hhmm(day.mailed.morning)} に おくりました）` : ''}</div>`;
   return html;
+}
+
+/* ---- 体重・血圧の入力 ---- */
+const VIT = {
+  weight: { title: '体重を きろく', key: 'weight', fields: [{ k: 'v', label: '体重', unit: 'kg', min: 20, max: 200, dec: true }] },
+  bp: { title: '血圧を きろく', key: 'bp', fields: [
+    { k: 'sys', label: '上（高いほう）', unit: 'mmHg', min: 60, max: 260 },
+    { k: 'dia', label: '下（低いほう）', unit: 'mmHg', min: 30, max: 160 },
+    { k: 'pulse', label: '脈拍（わかれば）', unit: '回/分', min: 30, max: 200, optional: true },
+  ] },
+};
+let vit = null;
+function openVital(kind) {
+  if (typeof Mom === 'undefined') return;
+  const day = Mom.get(Mom.today()), cur = day && day[VIT[kind].key];
+  vit = { kind, idx: 0, err: '', vals: VIT[kind].fields.map((f) => (cur && cur[f.k] != null ? String(cur[f.k]) : '')) };
+  drawVital(); $('sheet').hidden = false;
+}
+function drawVital() {
+  const def = VIT[vit.kind], last = vit.idx >= def.fields.length - 1;
+  const boxes = def.fields.map((f, i) => `<button class="vf ${i === vit.idx ? 'on' : ''}" data-vf="${i}"><span class="l">${f.label}</span><span class="n">${esc(vit.vals[i] || '　')}</span><span class="u">${f.unit}</span></button>`).join('');
+  const dec = def.fields[vit.idx].dec;
+  const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', dec ? '.' : '', '0', '⌫'].map((k) => (k ? `<button data-kp="${k}" aria-label="${k === '⌫' ? 'けす' : k}">${k}</button>` : '<span></span>')).join('');
+  $('card').innerHTML = `<div class="vt">${def.title}</div>
+    <div class="vwrap"><div class="vleft">${boxes}<div class="verr" aria-live="polite">${esc(vit.err)}</div>
+      <div class="vact">${last ? '' : '<button data-vnext>つぎへ</button>'}<button class="ok" data-vsave>きろくする</button><button data-close>やめる</button></div></div>
+      <div class="kp">${keys}</div></div>`;
+}
+function vitalKey(kv) {
+  const f = VIT[vit.kind].fields[vit.idx];
+  let s = vit.vals[vit.idx]; vit.err = '';
+  if (kv === '⌫') s = s.slice(0, -1);
+  else if (kv === '.') { if (f.dec && s && !s.includes('.')) s += '.'; }
+  else if (s.length < 5) s = s === '0' ? kv : s + kv;
+  if (f.dec && /\.\d{2,}/.test(s)) s = s.slice(0, -1);   // 小数は1けたまで
+  vit.vals[vit.idx] = s; drawVital();
+}
+function vitalSave() {
+  const kind = vit.kind, def = VIT[kind], out = {};
+  for (let i = 0; i < def.fields.length; i++) {
+    const f = def.fields[i], raw = vit.vals[i];
+    if (raw === '' || raw === '.') {
+      if (f.optional) { out[f.k] = null; continue; }
+      vit.err = `${f.label}を いれてください`; vit.idx = i; return drawVital();
+    }
+    const n = parseFloat(raw);
+    if (!(n >= f.min && n <= f.max)) { vit.err = `${f.label}は ${f.min}〜${f.max} の あいだで いれてください`; vit.idx = i; return drawVital(); }
+    out[f.k] = f.dec ? Math.round(n * 10) / 10 : Math.round(n);
+  }
+  if (kind === 'bp' && out.sys <= out.dia) { vit.err = '上の数字は、下より大きくなります。いれなおしてください'; vit.idx = 0; return drawVital(); }
+  Mom.update(Mom.today(), (d) => { d[def.key] = { ...out, at: Date.now() }; });
+  vit = null; closeSheet();
+  toast(kind === 'weight' ? '体重を きろくしました' : '血圧を きろくしました');
 }
 function toggleMed(k) {
   if (typeof Mom === 'undefined') return;
@@ -757,6 +836,11 @@ document.addEventListener('click', (ev) => {
   if (t.hasAttribute('data-size')) { sizeIdx = (sizeIdx + 1) % SIZES.length; try { localStorage.setItem('sizeIdx', String(sizeIdx)); } catch (e) {} render(true); return; }
   if (t.hasAttribute('data-sound')) { unlockAudio(); setTimeout(() => chime(false), 150); return; }
   if (t.dataset.med) return toggleMed(t.dataset.med);
+  if (t.dataset.vit) return openVital(t.dataset.vit);
+  if (vit && t.dataset.kp !== undefined) return vitalKey(t.dataset.kp);
+  if (vit && t.dataset.vf !== undefined) { vit.idx = Number(t.dataset.vf); vit.err = ''; return drawVital(); }
+  if (vit && t.hasAttribute('data-vnext')) { vit.idx = Math.min(vit.idx + 1, VIT[vit.kind].fields.length - 1); vit.err = ''; return drawVital(); }
+  if (vit && t.hasAttribute('data-vsave')) return vitalSave();
   if (t.dataset.nap) return startNap(Number(t.dataset.nap));
   if (t.hasAttribute('data-napstop')) return stopNap();
   if (t.dataset.eid) return openSheet(t.dataset.eid);

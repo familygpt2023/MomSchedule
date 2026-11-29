@@ -181,6 +181,59 @@ const HTML = fs.readFileSync(path.join(HERE, 'index.html'));
 const SUB_PAGES = { '/sudoku': fs.readFileSync(path.join(HERE, 'sudoku.html')), '/log': fs.readFileSync(path.join(HERE, 'log.html')) };
 const RECORDS_JS = fs.readFileSync(path.join(HERE, 'records.js'));
 const VERSION = crypto.createHash('sha256').update(HTML).update(SUB_PAGES['/sudoku']).update(SUB_PAGES['/log']).update(RECORDS_JS).digest('hex').slice(0, 12);   // ページの版。新しい版を出すと変わる（画面側はこれを見て読み込み直す）
+/* ---------- 朝のきろくメール ----------
+   朝のくすり・体重・血圧の3つがそろったら、すぐ送る。10時になってもそろわないときは、
+   そろっていない分を書いて1通だけ送る。1日1通。送信済みの印は記録(mailed)に残す。
+   送信は Resend（HTTPS）。RenderのFreeはSMTPが使えないため。
+   環境変数: RESEND_API_KEY / MAIL_TO（省略時は下の宛先）/ MAIL_FROM / MAIL_DRY=1（送らず画面ログだけ） */
+const MAIL_TO = process.env.MAIL_TO || 'Mainuka33678@gmail.com';
+const MAIL_FROM = process.env.MAIL_FROM || '母の見守り <onboarding@resend.dev>';
+const RESEND_KEY = process.env.RESEND_API_KEY || '';
+const MAIL_DRY = process.env.MAIL_DRY === '1';
+const mailReady = () => MAIL_DRY || !!RESEND_KEY;
+async function sendMail(subject, text) {
+  if (MAIL_DRY) { console.log('[MAIL_DRY]', MAIL_TO, '|', subject, '\n' + text); return; }
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${RESEND_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: MAIL_FROM, to: [MAIL_TO], subject, text }),
+  });
+  if (!r.ok) throw new Error(`メール送信に失敗 (${r.status}) ${(await r.text()).slice(0, 200)}`);
+}
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+const jstDate = (ms = Date.now()) => new Date(ms + JST);
+const hm = (ts) => { const d = jstDate(ts); return `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+function morningMail(date) {
+  const r = records[date] || {}, d = new Date(date + 'T00:00:00Z');
+  const done = !!(r.meds?.morning && r.weight && r.bp);
+  let prev = null;
+  for (const k of Object.keys(records).sort().reverse()) if (k < date && records[k].weight) { prev = records[k].weight.v; break; }
+  const w = r.weight ? `${r.weight.v}kg（${hm(r.weight.at)}）${prev != null ? `　前回より ${r.weight.v - prev >= 0 ? '+' : ''}${(r.weight.v - prev).toFixed(1)}kg` : ''}` : 'まだ記録がありません';
+  const b = r.bp ? `${r.bp.sys}/${r.bp.dia}${r.bp.pulse ? `　脈拍${r.bp.pulse}` : ''}（${hm(r.bp.at)}）` : 'まだ記録がありません';
+  const m = r.meds?.morning ? `のみました（${hm(r.meds.morning)}）` : 'まだ記録がありません';
+  return {
+    subject: `【母の朝のきろく】${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${WD[d.getUTCDay()]}）${done ? '' : '　記録がそろっていません'}`,
+    text: `${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${WD[d.getUTCDay()]}）の朝のきろく\n\n朝のくすり：${m}\n体重　　　：${w}\n血圧　　　：${b}\n` + (done ? '' : '\n※10時の時点で、そろっていない記録があります。声をかけてみてください。\n'),
+  };
+}
+let firstSyncAt = 0, sending = false, nextTry = 0;
+async function checkMorningMail() {
+  if (!mailReady() || sending || Date.now() < nextTry) return;
+  const j = jstDate(), date = j.toISOString().slice(0, 10), r = records[date];
+  if (r?.mailed?.morning) return;
+  const done = !!(r?.meds?.morning && r?.weight && r?.bp);
+  // 10時の確認は、iPadとつながってから2分たつまで待つ（サーバーが再起動した直後は記録が空のため）
+  const late = j.getUTCHours() >= 10 && firstSyncAt && Date.now() - firstSyncAt > 120e3;
+  if (!done && !late) return;
+  sending = true;
+  try {
+    const { subject, text } = morningMail(date);
+    await sendMail(subject, text);
+    records[date] = { ...(records[date] || { date, meds: {} }), mailed: { ...(records[date]?.mailed || {}), morning: Date.now() } };
+    persistRecords();
+  } catch (e) { console.error(new Date().toISOString(), e.message); nextTry = Date.now() + 10 * 60e3; }
+  finally { sending = false; }
+}
 const readBody = (req, max = 2048) => new Promise((resolve, reject) => {
   let n = 0; const chunks = [];
   req.on('data', (c) => { n += c.length; if (n > max) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
@@ -208,7 +261,10 @@ function putDays(days) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !day || typeof day !== 'object' || Array.isArray(day)) continue;
     if (JSON.stringify(day).length > 20000) continue;
     const u = Number(day.u) || 0;
-    if (!records[date] || (records[date].u || 0) <= u) { records[date] = day; n++; }
+    if (!records[date] || (records[date].u || 0) <= u) {
+      if (records[date]?.mailed && !day.mailed) day.mailed = records[date].mailed;   // 送信済みの印は消さない
+      records[date] = day; n++;
+    }
   }
   const keys = Object.keys(records).sort();
   while (keys.length > 400) delete records[keys.shift()];
@@ -230,15 +286,24 @@ http.createServer(async (req, res) => {
 
   if (url.pathname === '/records.js') return send(200, 'application/javascript; charset=utf-8', RECORDS_JS);
 
-  if (['/', '/sudoku', '/log', '/api/data', '/api/task', '/api/records'].includes(url.pathname)) {
+  if (['/', '/sudoku', '/log', '/api/data', '/api/task', '/api/records', '/api/mail-test'].includes(url.pathname)) {
     if (!keyOk(url.searchParams.get('key'))) return send(404, 'text/plain', 'Not found');
     if (url.pathname === '/') return send(200, 'text/html; charset=utf-8', HTML);
     if (url.pathname in SUB_PAGES) return send(200, 'text/html; charset=utf-8', SUB_PAGES[url.pathname]);
     if (url.pathname === '/api/records') {
-      if (req.method === 'GET') return json(200, { records });
+      if (req.method === 'GET') { firstSyncAt ||= Date.now(); return json(200, { records, mail: { configured: mailReady(), to: MAIL_TO } }); }
       if (req.method !== 'POST') return json(405, { error: 'GETかPOSTで呼んでください' });
-      try { return json(200, { ok: true, saved: putDays(JSON.parse(await readBody(req, 262144)).days) }); }
-      catch { return json(400, { error: '形式が正しくありません' }); }
+      try {
+        const saved = putDays(JSON.parse(await readBody(req, 262144)).days);
+        checkMorningMail();   // 3つそろったら、すぐ送る
+        return json(200, { ok: true, saved });
+      } catch { return json(400, { error: '形式が正しくありません' }); }
+    }
+    if (url.pathname === '/api/mail-test') {   // メール設定の確認用：POSTすると、テストメールを1通送る
+      if (req.method !== 'POST') return json(405, { error: 'POSTで呼んでください' });
+      if (!mailReady()) return json(503, { error: 'メールの設定がありません（RESEND_API_KEY）' });
+      try { await sendMail('【母の見守り】テスト送信', '予定表からの、テストメールです。このメールが届いていれば、朝のきろくも届きます。'); return json(200, { ok: true, to: MAIL_TO }); }
+      catch (e) { return json(502, { error: e.message }); }
     }
     try {
       if (url.pathname === '/api/data') return json(200, { ...(await getData()), version: VERSION });
@@ -251,4 +316,5 @@ http.createServer(async (req, res) => {
     } catch (e) { return json(e.status || 502, { error: e.message }); }
   }
   send(404, 'text/plain', 'Not found');
-}).listen(PORT, () => console.log(`予定表サーバー起動: port ${PORT}${MOCK ? '（サンプルデータ）' : ''}`));
+}).listen(PORT, () => console.log(`予定表サーバー起動: port ${PORT}${MOCK ? '（サンプルデータ）' : ''}　朝のメール: ${mailReady() ? (MAIL_DRY ? 'テスト（送らない）' : '設定あり') : '未設定'}`));
+setInterval(checkMorningMail, 60e3);

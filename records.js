@@ -41,6 +41,7 @@
 
   /* ---- サーバーとの同期 ---- */
   var pushTimer = 0, pushing = false, dirtyDates = {};
+  var lastMail = null, lastMailJson = '';
   function api(method, body) {
     return fetch('/api/records?key=' + encodeURIComponent(KEY), {
       method: method, cache: 'no-store',
@@ -73,7 +74,12 @@
       Object.keys(remote).forEach(function (d) {
         var r = remote[d], l = days[d];
         if (!l || (r.u || 0) > (l.u || 0)) { days[d] = r; changed = true; }
+        else if (r.mailed && !l.mailed) { l.mailed = r.mailed; changed = true; }   // メール送信済みの印は端末にも持たせる（サーバーが空になっても二重送信しない）
       });
+      if (res && res.mail) {
+        var mj = JSON.stringify(res.mail);
+        if (mj !== lastMailJson) { lastMailJson = mj; lastMail = res.mail; changed = true; }
+      }
       Object.keys(days).forEach(function (d) {          // サーバーに無い／古い日は送り直す
         var r = remote[d];
         if (!r || (days[d].u || 0) > (r.u || 0)) dirtyDates[d] = 1;
@@ -116,6 +122,7 @@
     KEY: KEY, LEVELS: LEVELS, ready: ready,
     ymd: ymd, addDays: addDays, dow: dow, mmdd: mmdd, hhmm: hhmm, fmt: fmt, today: today, hour: hour,
     get: get, update: update, all: function () { return days; }, levelFor: levelFor, link: link,
+    mail: function () { return lastMail; },
     onChange: function (f) { listeners.push(f); },
     status: function () { return status; }, sync: sync
   };
