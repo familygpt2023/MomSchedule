@@ -3,7 +3,7 @@
 // 宛先はこのスクリプトに固定してあるので、URLを知られても、この宛先にしか送れない。
 
 var TO = 'Mainuka33678@gmail.com';   // 宛先（ここだけ変えれば、送り先が変わる）
-var MAX_PER_DAY = 10;                // 1日に送れる上限（まちがい防止）
+var MAX_PER_DAY = 30;                // 1日に送れる上限（まちがい防止）
 
 function doPost(e) {
   try {

@@ -181,9 +181,11 @@ const HTML = fs.readFileSync(path.join(HERE, 'index.html'));
 const SUB_PAGES = { '/sudoku': fs.readFileSync(path.join(HERE, 'sudoku.html')), '/log': fs.readFileSync(path.join(HERE, 'log.html')) };
 const RECORDS_JS = fs.readFileSync(path.join(HERE, 'records.js'));
 const VERSION = crypto.createHash('sha256').update(HTML).update(SUB_PAGES['/sudoku']).update(SUB_PAGES['/log']).update(RECORDS_JS).digest('hex').slice(0, 12);   // ページの版。新しい版を出すと変わる（画面側はこれを見て読み込み直す）
-/* ---------- 朝のきろくメール ----------
-   朝のくすり・体重・血圧の3つがそろったら、すぐ送る。10時になってもそろわないときは、
-   そろっていない分を書いて1通だけ送る。1日1通。送信済みの印は記録(mailed)に残す。
+/* ---------- できたことのお知らせメール ----------
+   くすり（朝・夜・寝る前）・体重・血圧・数独の完成・「やること」のチェックが記録されたら、
+   3分のあいだ新しい記録がなければ、まとめて1通送る（続けて記録したときに、何通も届かないように）。
+   10時になっても朝のくすり・体重・血圧がそろっていなければ、足りない分を書いて1通だけ送る。
+   送ったものは記録の mailed に印を付け、同じことを二度送らない（サーバーが再起動しても、iPadが印を持っている）。
    送信は Google Apps Script のウェブアプリ（apps-script/Code.gs）に、HTTPSで件名と本文を送るだけ。
    宛先はスクリプト側に固定してあるので、パスワードや鍵はいらない。RenderのFreeはSMTPが使えないため、この方式にしている。
    環境変数: MAIL_URL（ウェブアプリのURL。https://script.google.com/macros/s/…/exec）/ MAIL_DRY=1（送らず画面ログだけ） */
@@ -203,35 +205,96 @@ async function sendMail(subject, text) {
   if (!r.ok || !j || j.ok !== true) throw new Error(`メール送信に失敗 (${r.status}) ${j && j.error ? j.error : body.replace(/\s+/g, ' ').slice(0, 120)}`);
 }
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
+const SETTLE = 3 * 60e3, LATE_HOUR = 10, LATE_END = 13, QUIET = 10 * 60e3;
 const jstDate = (ms = Date.now()) => new Date(ms + JST);
 const hm = (ts) => { const d = jstDate(ts); return `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
-function morningMail(date) {
-  const r = records[date] || {}, d = new Date(date + 'T00:00:00Z');
-  const done = !!(r.meds?.morning && r.weight && r.bp);
-  let prev = null;
-  for (const k of Object.keys(records).sort().reverse()) if (k < date && records[k].weight) { prev = records[k].weight.v; break; }
-  const w = r.weight ? `${r.weight.v}kg（${hm(r.weight.at)}）${prev != null ? `　前回より ${r.weight.v - prev >= 0 ? '+' : ''}${(r.weight.v - prev).toFixed(1)}kg` : ''}` : 'まだ記録がありません';
-  const b = r.bp ? `${r.bp.sys}/${r.bp.dia}${r.bp.pulse ? `　脈拍${r.bp.pulse}` : ''}（${hm(r.bp.at)}）` : 'まだ記録がありません';
-  const m = r.meds?.morning ? `のみました（${hm(r.meds.morning)}）` : 'まだ記録がありません';
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const dayLabelJa = (date) => { const d = new Date(date + 'T00:00:00Z'); return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${WD[d.getUTCDay()]}）`; };
+const MED_NAMES = [['morning', '朝のくすり'], ['night', '夜のくすり'], ['bed', '寝る前のくすり']];
+
+function prevWeight(date) {
+  for (const k of Object.keys(records).sort().reverse()) if (k < date && records[k].weight) return records[k].weight.v;
+  return null;
+}
+// その日に「できた」ことの一覧（at＝できた時刻）
+function completions(date) {
+  const r = records[date] || {}, out = [];
+  for (const [k, label] of MED_NAMES) if (r.meds?.[k]) out.push({ key: 'med:' + k, at: r.meds[k], label, detail: `のみました（${hm(r.meds[k])}）` });
+  if (r.weight) {
+    const p = prevWeight(date), diff = p != null ? `　前回より ${r.weight.v - p >= 0 ? '+' : ''}${(r.weight.v - p).toFixed(1)}kg` : '';
+    out.push({ key: 'weight', at: r.weight.at, label: '体重', detail: `${r.weight.v}kg${diff}（${hm(r.weight.at)}）` });
+  }
+  if (r.bp) out.push({ key: 'bp', at: r.bp.at, label: '血圧', detail: `${r.bp.sys}/${r.bp.dia}${r.bp.pulse ? `　脈拍${r.bp.pulse}` : ''}（${hm(r.bp.at)}）` });
+  if (r.sudoku?.done) {
+    const s = r.sudoku;
+    out.push({ key: 'sudoku', at: s.doneAt || r.u || 0, label: '数独', detail: `完成（レベル${(s.level | 0) + 1}・${mmss(s.elapsed | 0)}・ヒント${s.hints | 0}回）` });
+  }
+  for (const [id, t] of Object.entries(r.mailed?.todos || {})) if (!t.undone) out.push({ key: 'todo:' + id, at: t.at, label: `やること「${t.title}」`, detail: 'おわりました' });
+  return out;
+}
+function statusLines(date) {
+  const r = records[date] || {}, lines = [];
+  for (const [k, label] of MED_NAMES) lines.push(`${label}：${r.meds?.[k] ? `のみました（${hm(r.meds[k])}）` : 'まだ'}`);
+  lines.push(`体重：${r.weight ? `${r.weight.v}kg（${hm(r.weight.at)}）` : 'まだ'}`);
+  lines.push(`血圧：${r.bp ? `${r.bp.sys}/${r.bp.dia}${r.bp.pulse ? `　脈拍${r.bp.pulse}` : ''}（${hm(r.bp.at)}）` : 'まだ'}`);
+  lines.push(`数独：${r.sudoku?.done ? '完成' : r.sudoku?.filled > 0 ? '途中' : 'まだ'}`);
+  return lines.join('\n');
+}
+function doneMail(date, fresh) {
+  const labels = fresh.map((c) => c.label).join('・');
   return {
-    subject: `【母の朝のきろく】${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${WD[d.getUTCDay()]}）${done ? '' : '　記録がそろっていません'}`,
-    text: `${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${WD[d.getUTCDay()]}）の朝のきろく\n\n朝のくすり：${m}\n体重　　　：${w}\n血圧　　　：${b}\n` + (done ? '' : '\n※10時の時点で、そろっていない記録があります。声をかけてみてください。\n'),
+    subject: `【母のきろく】${labels}が おわりました`.slice(0, 110),
+    text: `${dayLabelJa(date)}\n\nいま おわったこと\n${fresh.map((c) => `・${c.label}：${c.detail}`).join('\n')}\n\nきょうのようす（${hm(Date.now())}ごろ）\n${statusLines(date)}\n`,
   };
 }
+function lateMail(date, missing) {
+  return {
+    subject: `【母のきろく】${missing.join('・')} が まだです`,
+    text: `${dayLabelJa(date)}\n\n${LATE_HOUR}時になりましたが、まだ記録がないものがあります。\n・${missing.join('\n・')}\n声をかけてみてください。\n\nきょうのようす（${hm(Date.now())}ごろ）\n${statusLines(date)}\n`,
+  };
+}
+// サーバーが持つ印（mailed）を、iPadから届いた記録とあわせる（サーバー側を優先して、足し合わせる）
+function mergeMailed(server, incoming) {
+  if (!server) return incoming;
+  if (!incoming) return server;
+  return { ...incoming, ...server, items: { ...(incoming.items || {}), ...(server.items || {}) }, todos: { ...(incoming.todos || {}), ...(server.todos || {}) }, late: server.late || incoming.late };
+}
+// 「やること」のチェックを、お知らせの対象として覚える（外すときは、取り消しの印だけ付ける）
+function noteTask(id, done) {
+  const date = jstDate().toISOString().slice(0, 10);
+  const title = (cache?.tasks || []).find((t) => t.id === id)?.title;
+  const rec = (records[date] ||= { date, meds: {} });
+  const todos = ((rec.mailed ||= {}).todos ||= {});
+  if (done) todos[id] = { title: title || todos[id]?.title || 'やること', at: Date.now() };
+  else if (todos[id]) todos[id] = { ...todos[id], undone: true };
+  persistRecords();
+}
+
 let firstSyncAt = 0, sending = false, nextTry = 0;
-async function checkMorningMail() {
+async function checkMail() {
   if (!mailReady() || sending || Date.now() < nextTry) return;
-  const j = jstDate(), date = j.toISOString().slice(0, 10), r = records[date];
-  if (r?.mailed?.morning) return;
-  const done = !!(r?.meds?.morning && r?.weight && r?.bp);
-  // 10時の確認は、iPadとつながってから2分たつまで待つ（サーバーが再起動した直後は記録が空のため）
-  const late = j.getUTCHours() >= 10 && firstSyncAt && Date.now() - firstSyncAt > 120e3;
-  if (!done && !late) return;
+  const j = jstDate(), date = j.toISOString().slice(0, 10), m = records[date]?.mailed || {};
+  const fresh = completions(date).filter((c) => !m.items?.[c.key]);
+  let mail = null, mark = null;
+  if (fresh.length) {
+    if (Date.now() - Math.max(...fresh.map((c) => c.at)) <= SETTLE) return;   // 続けて記録しているあいだは待つ
+    mail = doneMail(date, fresh);
+    mark = (mm) => { mm.items = { ...(mm.items || {}), ...Object.fromEntries(fresh.map((c) => [c.key, Date.now()])) }; };
+  } else {
+    // 10時〜13時の確認。iPadとつながってから2分たつまで待つ（サーバーが再起動した直後は記録が空のため）。
+    // 今まさに朝の記録をしている最中（直近10分に記録がある）ときは送らない
+    const r = records[date], lastAct = Math.max(0, ...completions(date).map((c) => c.at));
+    const ready = j.getUTCHours() >= LATE_HOUR && j.getUTCHours() < LATE_END && firstSyncAt && Date.now() - firstSyncAt > 120e3 && Date.now() - lastAct > QUIET;
+    const missing = [!r?.meds?.morning && '朝のくすり', !r?.weight && '体重', !r?.bp && '血圧'].filter(Boolean);
+    if (!ready || m.late || !missing.length) return;
+    mail = lateMail(date, missing);
+    mark = (mm) => { mm.late = Date.now(); };
+  }
   sending = true;
   try {
-    const { subject, text } = morningMail(date);
-    await sendMail(subject, text);
-    records[date] = { ...(records[date] || { date, meds: {} }), mailed: { ...(records[date]?.mailed || {}), morning: Date.now() } };
+    await sendMail(mail.subject, mail.text);
+    const rec = (records[date] ||= { date, meds: {} });
+    mark(rec.mailed ||= {});
     persistRecords();
   } catch (e) { console.error(new Date().toISOString(), e.message); nextTry = Date.now() + 10 * 60e3; }
   finally { sending = false; }
@@ -264,7 +327,7 @@ function putDays(days) {
     if (JSON.stringify(day).length > 20000) continue;
     const u = Number(day.u) || 0;
     if (!records[date] || (records[date].u || 0) <= u) {
-      if (records[date]?.mailed && !day.mailed) day.mailed = records[date].mailed;   // 送信済みの印は消さない
+      if (records[date]?.mailed) day.mailed = mergeMailed(records[date].mailed, day.mailed);   // 送信済みの印は消さない
       records[date] = day; n++;
     }
   }
@@ -297,14 +360,14 @@ http.createServer(async (req, res) => {
       if (req.method !== 'POST') return json(405, { error: 'GETかPOSTで呼んでください' });
       try {
         const saved = putDays(JSON.parse(await readBody(req, 262144)).days);
-        checkMorningMail();   // 3つそろったら、すぐ送る
+        checkMail();
         return json(200, { ok: true, saved });
       } catch { return json(400, { error: '形式が正しくありません' }); }
     }
     if (url.pathname === '/api/mail-test') {   // メール設定の確認用：POSTすると、テストメールを1通送る
       if (req.method !== 'POST') return json(405, { error: 'POSTで呼んでください' });
       if (!mailReady()) return json(503, { error: 'メールの設定がありません（MAIL_URL）' });
-      try { await sendMail('【母の見守り】テスト送信', '予定表からの、テストメールです。このメールが届いていれば、朝のきろくも届きます。'); return json(200, { ok: true }); }
+      try { await sendMail('【母の見守り】テスト送信', '予定表からの、テストメールです。このメールが届いていれば、できたことのお知らせも届きます。'); return json(200, { ok: true }); }
       catch (e) { return json(502, { error: e.message }); }
     }
     try {
@@ -314,9 +377,10 @@ http.createServer(async (req, res) => {
       let b; try { b = JSON.parse(await readBody(req)); } catch { return json(400, { error: '形式が正しくありません' }); }
       if (typeof b.id !== 'string' || !b.id || b.id.length > 200 || typeof b.done !== 'boolean') return json(400, { error: '形式が正しくありません' });
       await setTaskDone(b.id, b.done);
+      noteTask(b.id, b.done);   // お知らせメールの対象にする
       return json(200, { ...(await getData(true)), version: VERSION });
     } catch (e) { return json(e.status || 502, { error: e.message }); }
   }
   send(404, 'text/plain', 'Not found');
 }).listen(PORT, () => console.log(`予定表サーバー起動: port ${PORT}${MOCK ? '（サンプルデータ）' : ''}　朝のメール: ${mailReady() ? (MAIL_DRY ? 'テスト（送らない）' : '設定あり') : '未設定'}`));
-setInterval(checkMorningMail, 60e3);
+setInterval(checkMail, 30e3);

@@ -74,7 +74,7 @@
       Object.keys(remote).forEach(function (d) {
         var r = remote[d], l = days[d];
         if (!l || (r.u || 0) > (l.u || 0)) { days[d] = r; changed = true; }
-        else if (r.mailed && !l.mailed) { l.mailed = r.mailed; changed = true; }   // メール送信済みの印は端末にも持たせる（サーバーが空になっても二重送信しない）
+        else if (r.mailed && JSON.stringify(r.mailed) !== JSON.stringify(l.mailed)) { l.mailed = r.mailed; changed = true; }   // メール送信済みの印は端末にも持たせる（サーバーが空になっても二重送信しない）
       });
       if (res && res.mail) {
         var mj = JSON.stringify(res.mail);

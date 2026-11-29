@@ -481,7 +481,7 @@ function viewCare() {
     <div class="bar"><i style="width:${pct}%"></i></div><div class="tx">${tx}</div>
     <div class="acts"><a class="go" href="${esc(Mom.link('/sudoku'))}">${state === '完成' ? '盤面をながめる' : state === '途中' ? 'つづきをやる' : '数独をはじめる'}</a><a class="sub" href="${esc(Mom.link('/log'))}">きろく</a></div></div>`;
   const mi = Mom.mail();
-  if (mi && mi.configured) html += `<div class="mailnote">朝のくすり・体重・血圧が そろうと、ご家族にメールで おしらせします${day && day.mailed && day.mailed.morning ? `（きょうは ${Mom.hhmm(day.mailed.morning)} に おくりました）` : ''}</div>`;
+  if (mi && mi.configured) html += `<div class="mailnote">くすり・体重・血圧・数独・やることが おわると、ご家族にメールで おしらせします</div>`;
   return html;
 }
 

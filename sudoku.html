@@ -241,7 +241,7 @@ function seedFor(date,level){return (+date.replace(/-/g,''))*7+level*131+17;}
 function correctFilled(){var n=0;for(var i=0;i<81;i++)if(!S.given[i]&&S.values[i]===S.solution[i])n++;return n;}
 function saveGame(){
   if(!S)return;
-  var snap={level:S.level,values:S.values.join(''),elapsed:S.elapsed,hints:S.hints,done:S.done,filled:correctFilled(),total:S.total};
+  var snap={level:S.level,values:S.values.join(''),elapsed:S.elapsed,hints:S.hints,done:S.done,doneAt:S.doneAt||null,filled:correctFilled(),total:S.total};
   Mom.update(TODAY,function(day){day.sudoku=snap;});
 }
 
@@ -254,7 +254,7 @@ function initGame(){
     for(var i=0;i<81;i++)if(!S.given[i])S.total++;
     if(saved&&typeof saved.values==='string'&&saved.values.length===81){
       for(var j=0;j<81;j++)if(!S.given[j])S.values[j]=+saved.values[j]||0;
-      S.elapsed=saved.elapsed|0;S.hints=saved.hints|0;S.done=!!saved.done;
+      S.elapsed=saved.elapsed|0;S.hints=saved.hints|0;S.done=!!saved.done;S.doneAt=saved.doneAt||null;
     }
     S.sel=Math.max(0,S.values.indexOf(0));
     boardEl.classList.remove('busy');say('');
@@ -324,7 +324,7 @@ function after(){
   var e=0,w=0;
   for(var i=0;i<81;i++){if(!S.values[i])e++;else if(S.values[i]!==S.solution[i])w++;}
   if(e===0&&w===0){
-    S.done=true;render();saveGame();
+    S.done=true;S.doneAt=Date.now();render();saveGame();
     $('#wText').textContent=Mom.fmt(S.elapsed)+'で完成しました。'+(S.hints===0?'ヒントなしで解けました。すばらしいです！':'ヒントは '+S.hints+' 回つかいました。最後までよくがんばりました！')+' 明日は少しだけ新しい問題になります。';
     setTimeout(function(){winEl.hidden=false;$('#wClose').focus();},500);
   }else{
