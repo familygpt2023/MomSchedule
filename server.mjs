@@ -205,7 +205,8 @@ async function sendMail(subject, text) {
   if (!r.ok || !j || j.ok !== true) {
     // Googleの画面(HTML)が返ったときは、URLか公開設定がちがう。原因を探せるよう、返事の場所と、設定したURLの長さ・末尾を添える
     let where = ''; try { const u = new URL(r.url); where = u.host + u.pathname.slice(0, 24); } catch { /* ignore */ }
-    const title = (body.match(/<title>([^<]{0,80})/i) || [])[1] || body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+    const plain = body.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const title = ((body.match(/<title>([^<]{0,80})/i) || [])[1] || '') + ' | ' + plain.slice(0, 220);
     const why = j && j.error ? j.error : `Apps Scriptが想定外の画面を返しました「${title}」（${r.headers.get('content-type') || ''}）`;
     throw new Error(`メール送信に失敗 (${r.status}) ${why}［返事の場所 ${where}／設定したURLの長さ ${MAIL_URL.length}・末尾 ${MAIL_URL.slice(-6)}］`);
   }
